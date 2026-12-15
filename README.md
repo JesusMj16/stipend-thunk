@@ -1,79 +1,88 @@
 # stipend-thunk
 
-Pure Haskell implementation for solving optimal university scholarship selection under legal incompatibility constraints. This project compares the computational cost of exhaustive search against lazy evaluation using thunks.
+A pure Haskell tool that finds the best combination of university scholarships a student can hold at once, given the rules that forbid certain pairs. It also measures how much work lazy evaluation saves compared with checking every possible combination.
 
-## Problem Statement
+## The Problem
 
-When applying for multiple financial aid programs, students face regulatory rules that prohibit receiving certain scholarships simultaneously, such as holding two federal grants at the same time.
+Students who apply to several financial aid programs quickly run into rules that block some scholarships from being combined, such as two federal grants that cannot be held at the same time. The question is simple to state: which set of scholarships pays the most without breaking any rule?
 
-This scenario maps to the maximum weight independent set problem:
+Formally, this is the maximum weight independent set problem:
 
-- Given a catalog of scholarships $B$ of size $n$ and a list of incompatible pairs $C$.
-- Generate the power set $\mathcal{P}(B)$ containing $2^n$ possible combinations.
-- Filter out combinations with internal conflicts and select the one that maximizes the sum of awarded amounts.
+- There is a catalog $B$ of $n$ scholarships and a list $C$ of incompatible pairs.
+- Every possible combination is generated, which is the power set $\mathcal{P}(B)$ with $2^n$ elements.
+- Combinations that contain a conflict are discarded, and the one with the highest total amount wins.
 
-## Lazy Evaluation and Thunks
+## How Lazy Evaluation Helps
 
-In Haskell, expressions are not evaluated until their results are strictly required. When composing functions as `take k . filter isValidSubset . subsets`:
+Haskell only computes a value when something actually needs it. Until then, the value is stored as a thunk, a promise to compute it later. In a pipeline such as `take k . filter isValidSubset . subsets`:
 
-1. `subsets` does not allocate all $2^n$ lists in memory upfront; instead, it builds a structure of deferred computations known as thunks.
-2. `filter` checks the compatibility of each candidate only as requested.
-3. `take k` halts evaluation as soon as it collects the $k$ required elements, avoiding computation across the remainder of the search space.
+1. `subsets` does not build all $2^n$ lists up front. It produces them one at a time, as they are requested.
+2. `filter` checks each candidate for conflicts only when the next one is needed.
+3. `take k` stops the whole pipeline as soon as it has $k$ results, so the rest of the search space is never touched.
 
-## Performance Benchmarks
+The same idea drives the goal search:
 
-Measurements were recorded with `System.CPUTime` using datasets modeled after real scholarship programs in Mexico. The table contrasts global optimization via `bestCombination` against partial retrieval via `take 5`:
+- `buscarBecasParaMeta` uses `find` to return the first valid combination that reaches a target amount, and stops there.
+- `tablaBecas` is an infinite table of targets in steps of $1,000. It costs nothing until someone reads from it.
+- `metasAlcanzables` walks that table with `takeWhile` and stops at the first target that can no longer be reached.
 
-| Scenario | Search Space | Evaluated Subsets | CPU Time | Result |
+## Benchmarks
+
+Times were measured with `System.CPUTime`, using datasets based on real scholarship programs in Mexico. The table compares a full search for the best combination, done by `bestCombination`, with searches that stop early:
+
+| Scenario | Search space | Subsets evaluated | CPU time | Result |
 | :--- | :---: | :---: | :---: | :---: |
-| Global search, 4-scholarship sample | 16 | 16 | 0.121 ms | $9,100.00 |
-| Global search, 10-scholarship sample | 1,024 | 1,024 | 24.573 ms | $13,450.00 |
-| Global search, 14-scholarship sample | 16,384 | 16,384 | 465.370 ms | $16,250.00 |
-| Lazy evaluation, first 5 valid of 14 | 16,384 | 5 valid | 0.019 ms | 5 valid |
+| Full search, 4 scholarships | 16 | 16 | 0.196 ms | $9,100.00 |
+| Full search, 10 scholarships | 1,024 | 1,024 | 30.249 ms | $13,450.00 |
+| Full search, 14 scholarships | 16,384 | 16,384 | 539.423 ms | $16,250.00 |
+| Lazy, first 5 valid out of 14 | 16,384 | 5 valid | 0.017 ms | 5 valid |
+| Lazy, $2,000 target with 22 scholarships | 4,194,304 | fewer than 10 | 0.025 ms | Found |
 
-While the cost of guaranteeing the global maximum grows exponentially, on-demand retrieval with thunks resolves the query in 0.019 ms over a space of 16,384 possible combinations.
+Each extra scholarship doubles the cost of guaranteeing the best answer. Going from 10 to 14 scholarships already makes the full search about 18 times slower. The lazy searches barely notice the size of the catalog. With 22 scholarships there are more than four million combinations, yet a combination that reaches $2,000 shows up in a fraction of a millisecond because the search ends at the first match.
+
+Exact times depend on the machine and on GHC's state at the moment of the run, so the numbers above are best read as orders of magnitude.
 
 ## Limitations and Future Work
 
-The `bestCombination` function runs in $O(2^n)$ time because it must inspect the entire valid search space to guarantee the global maximum. Scaling the catalog to 50 scholarships would exceed $1.12 \times 10^{15}$ combinations, making exhaustive search impractical even with lazy evaluation.
+`bestCombination` runs in $O(2^n)$ time because it has to look at every valid combination before it can be sure it found the best one. Laziness does not help here. With 50 scholarships there would be more than $1.12 \times 10^{15}$ combinations, far beyond what an exhaustive search can handle.
 
-Two algorithmic improvements are planned to scale the engine to larger catalogs:
+Two improvements are planned to support larger catalogs:
 
-- Early branch pruning during recursion to discard paths as soon as a conflict appears, preventing the generation of invalid descendant subsets.
-- Connected-component decomposition over the incompatibility graph to solve independent groups of scholarships separately via dynamic programming.
+- Prune branches during the recursion as soon as a conflict appears, so invalid combinations are never generated in the first place.
+- Split the incompatibility graph into connected components and solve each independent group separately with dynamic programming.
 
 ## Repository Structure
 
-The codebase has zero external dependencies and relies solely on the standard `base` library:
+The project has no external dependencies. It only uses the standard `base` library.
 
 ```text
 stipend-thunk/
 ├── src/
-│   └── StipendThunk.hs   # Data types, pure recursion, filtering, and foldr implementations
+│   └── StipendThunk.hs   # Data types, recursion, conflict filtering and goal search
 ├── test/
-│   ├── Datasets.hs       # Scholarship catalog and incompatibility rules
-│   └── Benchmarks.hs     # CPU execution time measurements in milliseconds
+│   ├── Datasets.hs       # Scholarship catalogs from 4 to 22 entries and their conflicts
+│   └── Benchmarks.hs     # CPU time comparison between full and lazy evaluation
 └── lab/
-    └── Laboratorio.hs    # Automated unit and integration test suite
+    └── Laboratorio.hs    # Automated unit and integration tests
 ```
 
-## Running in GHCi
+## Running the Project
 
-To run the automated validation suite:
+To run the test suite:
 
 ```bash
 ghci src/StipendThunk.hs test/Datasets.hs lab/Laboratorio.hs
 ```
 
-Inside the interactive session, execute `Main.main`.
+Then run `Main.main` inside GHCi.
 
-To reproduce the performance benchmarks:
+To reproduce the benchmarks:
 
 ```bash
 ghci src/StipendThunk.hs test/Datasets.hs test/Benchmarks.hs
 ```
 
-Inside the interactive session, execute `Benchmarks.runBenchmarks`.
+Then run `Benchmarks.runBenchmarks` inside GHCi.
 
 ## Requirements
 
