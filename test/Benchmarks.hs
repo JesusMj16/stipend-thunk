@@ -5,53 +5,52 @@ import Datasets
 import System.CPUTime (getCPUTime)
 import Text.Printf (printf)
 import Control.Exception (evaluate)
+import Data.Maybe (isJust)
 
--- Dataset extendido con n = 14 -> 2^14 = 16,384 subconjuntos
-scholarships14 :: [Scholarship]
-scholarships14 = scholarships10 ++
-  [ Scholarship "Beca Conectividad"        500
-  , Scholarship "Apoyo Material Didactico" 650
-  , Scholarship "Beca Cultural UTM"        800
-  , Scholarship "Beca Deportiva UTM"       850
-  ]
-
--- Mide el tiempo de CPU en milisegundos 
+-- Ejecuta una acción y devuelve su resultado junto con los milisegundos de CPU que tardó
 measureMs :: IO a -> IO (a, Double)
 measureMs action = do
   start <- getCPUTime
   res   <- action
   end   <- getCPUTime
-  let ms = fromIntegral (end - start) / 1e9 -- picosegundos a milisegundos
+  let ms = fromIntegral (end - start) / 1e9
   return (res, ms)
 
+-- Compara cuánto cuesta revisar todas las combinaciones contra detenerse en cuanto hay respuesta
 runBenchmarks :: IO ()
 runBenchmarks = do
-  putStrLn "=========================================================================="
+  putStrLn "============================================================================"
   putStrLn " BENCHMARK DE RENDIMIENTO: EVALUACION COMPLETA VS. PEREZOSA"
-  putStrLn "=========================================================================="
-  printf "%-34s | %-12s | %-12s | %-10s\n"
-    "Escenario" "Subconjuntos" "Tiempo (ms)" "Resultado"
-  putStrLn "--------------------------------------------------------------------------"
+  putStrLn "============================================================================"
+  printf "%-36s | %-14s | %-11s | %-10s\n"
+    "Escenario" "Subconjuntos" "Tiempo ms" "Resultado"
+  putStrLn "----------------------------------------------------------------------------"
 
-  -- 1. Caso mini con n = 4
+  -- 1. El caso más chico, con 4 becas y apenas 16 combinaciones
   (peso4, t4) <- measureMs $ evaluate (subsetWeight (bestCombination sample4 conflicts4))
-  printf "%-34s | %-12d | %-12.3f | $%-9.2f\n"
-    "Completa: sample4 con n=4" (16 :: Int) t4 peso4
+  printf "%-36s | %-14d | %-11.3f | $%-9.2f\n"
+    "Completa: sample4, n=4" (16 :: Int) t4 peso4
 
-  -- 2. Caso real  n = 10
+  -- 2. El caso real, con las 10 becas a las que se puede aplicar
   (peso10, t10) <- measureMs $ evaluate (subsetWeight (bestCombination scholarships10 conflicts10))
-  printf "%-34s | %-12d | %-12.3f | $%-9.2f\n"
-    "Completa: scholarships10 con n=10" (1024 :: Int) t10 peso10
+  printf "%-36s | %-14d | %-11.3f | $%-9.2f\n"
+    "Completa: scholarships10, n=10" (1024 :: Int) t10 peso10
 
-  -- 3. Caso escalado n = 14 - Fuerza bruta completa
+  -- 3. Con 14 becas, revisando todas las combinaciones sin atajos
   (peso14, t14) <- measureMs $ evaluate (subsetWeight (bestCombination scholarships14 conflicts10))
-  printf "%-34s | %-12d | %-12.3f | $%-9.2f\n"
-    "Completa: scholarships14 con n=14" (16384 :: Int) t14 peso14
+  printf "%-36s | %-14d | %-11.3f | $%-9.2f\n"
+    "Completa: scholarships14, n=14" (16384 :: Int) t14 peso14
 
-  -- 4. Caso escalado n = 14 - Corte temprano con evaluacion perezosa tomamos los 5 primeros subsets
+  -- 4. Las mismas 14 becas, pero solo se piden las primeras 5 combinaciones válidas
   (cantLazy, tLazy) <- measureMs $ evaluate
     (length (take 5 (filter (\s -> isValidSubset s conflicts10) (subsets scholarships14))))
-  printf "%-34s | %-12s | %-12.3f | %d validas\n"
+  printf "%-36s | %-14s | %-11.3f | %d validas\n"
     "Perezosa: take 5 de n=14" "5 de 16,384" tLazy cantLazy
 
-  putStrLn "=========================================================================="
+  -- 5. Con 22 becas y una meta de $2,000, find se detiene en la primera que la cumple
+  (encontro22, tLazy22) <- measureMs $ evaluate
+    (isJust (buscarBecasParaMeta 2000 scholarships22 conflicts22))
+  printf "%-36s | %-14s | %-11.3f | %s\n"
+    "Perezosa: meta $2,000 en n=22" "<10 de 4.19M" tLazy22 (if encontro22 then "Just" else "Nothing")
+
+  putStrLn "============================================================================"
